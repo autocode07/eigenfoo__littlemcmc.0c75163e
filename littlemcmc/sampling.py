@@ -29,47 +29,78 @@ from .report import SamplerWarning
 _log = logging.getLogger("littlemcmc")
 
 
-def _sample_one_chain(
-    logp_dlogp_func: Callable[[np.ndarray], Tuple[np.ndarray, np.ndarray]],
-    size: int,
-    draws: int,
-    tune: int,
-    step: Union[NUTS, HamiltonianMC],
-    start: np.ndarray,
-    random_seed: Union[None, int, List[int]] = None,
-    discard_tuned_samples: bool = True,
-    progressbar: Union[bool, str] = True,
-    progressbar_position: Optional[int] = None,
-):
+def _sample_one_chain(logp_dlogp_func: Callable[[np.ndarray], Tuple[np.
+    ndarray, np.ndarray]], size: int, draws: int, tune: int, step: Union[
+    NUTS, HamiltonianMC], start: np.ndarray, random_seed: Union[None, int,
+    List[int]]=None, discard_tuned_samples: bool=True, progressbar: Union[
+    bool, str]=True, progressbar_position: Optional[int]=None):
     """Sample one chain in one process."""
+    # Set random seed if provided
     if random_seed is not None:
-        np.random.seed(random_seed)
-
-    if progressbar_position is None:
-        progressbar_position = 0
-
-    q = start
-    trace = np.zeros([size, tune + draws])
-    stats: List[SamplerWarning] = []
-
-    if progressbar == "notebook":
-        iterator = tqdm_notebook(range(tune + draws), position=progressbar_position)
-    elif progressbar == "console" or progressbar:
-        iterator = tqdm(range(tune + draws), position=progressbar_position)
-    else:
-        iterator = range(tune + draws)
-
-    for i in iterator:
-        q, step_stats = step._astep(q)
-        trace[:, i] = q
-        stats.extend(step_stats)
-        if i == tune - 1:  # Draws are 0-indexed, not 1-indexed
-            step.stop_tuning()
-
+        if isinstance(random_seed, list):
+            random_seed = random_seed[0] if len(random_seed) > 0 else None
+        if random_seed is not None:
+            np.random.seed(random_seed)
+    
+    # Initialize current point
+    current_point = start.copy()
+    
+    # Total iterations (tuning + draws)
+    total_iterations = tune + draws
+    
+    # Initialize storage for samples and stats
     if discard_tuned_samples:
-        trace = trace[:, tune:]
-        stats = stats[tune:]
-
+        trace = np.zeros((size, draws))
+        sample_start_idx = 0
+    else:
+        trace = np.zeros((size, total_iterations))
+        sample_start_idx = 0
+    
+    stats = []
+    
+    # Set up progress bar
+    if progressbar:
+        if progressbar == "notebook":
+            pbar = tqdm_notebook(total=total_iterations, position=progressbar_position)
+        else:
+            pbar = tqdm(total=total_iterations, position=progressbar_position)
+    
+    try:
+        # Initialize step method at starting point
+        step.reset()
+        
+        # Sampling loop
+        for i in range(total_iterations):
+            # Take a step
+            try:
+                current_point, step_stats = step.step(current_point)
+            except Exception as e:
+                # Handle sampling errors
+                _log.warning(f"Error during sampling at iteration {i}: {e}")
+                step_stats = {name: np.nan for name, _ in step.stats_dtypes[0].items()}
+            
+            # Store statistics
+            stats.append(step_stats)
+            
+            # Store sample if we're past tuning or not discarding tuned samples
+            if not discard_tuned_samples:
+                trace[:, i] = current_point
+            elif i >= tune:
+                trace[:, i - tune] = current_point
+            
+            # Update progress bar
+            if progressbar:
+                pbar.update(1)
+                
+        # Finalize step method (important for adaptive methods)
+        if hasattr(step, 'finalize'):
+            step.finalize()
+            
+    finally:
+        # Close progress bar
+        if progressbar:
+            pbar.close()
+    
     return trace, stats
 
 
