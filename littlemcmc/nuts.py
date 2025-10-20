@@ -329,27 +329,6 @@ class _Tree(object):
 
     def _single_step(self, left, epsilon):
         """Perform a leapfrog step and handle error cases."""
-        try:
-            right = self.integrator.step(epsilon, left)
-        except IntegrationError as err:
-            error_msg = str(err)
-            error = err
-        else:
-            energy_change = right.energy - self.start_energy
-            if np.isnan(energy_change):
-                energy_change = np.inf
-
-            if np.abs(energy_change) > np.abs(self.max_energy_change):
-                self.max_energy_change = energy_change
-            if np.abs(energy_change) < self.Emax:
-                p_accept = min(1, np.exp(-energy_change))
-                log_size = -energy_change
-                proposal = Proposal(right.q, right.q_grad, right.energy, p_accept, right.model_logp)
-                tree = Subtree(right, right, right.p, proposal, log_size, p_accept, 1)
-                return tree, None, False
-            else:
-                error_msg = "Energy change in leapfrog step is too large: %s." % energy_change
-                error = None
         tree = Subtree(None, None, None, None, -np.inf, 0, 1)
         divergance_info = DivergenceInfo(error_msg, error, left)
         return tree, divergance_info, False
