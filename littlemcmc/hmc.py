@@ -146,8 +146,7 @@ class HamiltonianMC(BaseHMC):
         state = start
         div_info = None
         try:
-            for _ in range(n_steps):
-                state = self.integrator.step(step_size, state)
+            pass
         except IntegrationError as e:
             div_info = DivergenceInfo("Divergence encountered.", e, state)
         else:
